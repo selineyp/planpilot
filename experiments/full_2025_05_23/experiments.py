@@ -41,21 +41,21 @@ DRIVER_OPTIONS = [
 
 BENCHMARK_DIR = project.PLANPILOT_BENCHMARKS_DIR
 
-if project.REMOTE:
-    SUITE = ["beluga-exp-solvable"]
-    ENV = project.TetralithEnvironment(
-        memory_per_cpu=f"{MEMORY_LIMIT + MEMORY_PADDING}M",
-        extra_options="#SBATCH -A naiss2024-5-404",
-    )
-else:
-    SUITE = [
-        "beluga-exp-solvable:problem_1_s43_j5_r2_oc51_f3.pddl",
-        "beluga-exp-solvable:problem_32_s75_j3_r2_oc25_f3.pddl",
-    ]
-    ENV = project.LocalEnvironment(processes=4)
-    # override time limit
-    TIME_LIMIT = 120
-    DRIVER_OPTIONS += ["--overall-time-limit", f"{TIME_LIMIT}s"]
+# if project.REMOTE:
+#     SUITE = ["beluga-exp-solvable"]
+#     ENV = project.TetralithEnvironment(
+#         memory_per_cpu=f"{MEMORY_LIMIT + MEMORY_PADDING}M",
+#         extra_options="#SBATCH -A naiss2024-5-404",
+#     )
+
+SUITE = [
+    "beluga-exp-solvable:problem_1_s43_j5_r2_oc51_f3.pddl",
+    "beluga-exp-solvable:problem_32_s75_j3_r2_oc25_f3.pddl",
+]
+ENV = project.LocalEnvironment(processes=4)
+# override time limit
+TIME_LIMIT = 120
+DRIVER_OPTIONS += ["--overall-time-limit", f"{TIME_LIMIT}s"]
 
 exp = project.Experiment(environment=ENV)
 
@@ -64,180 +64,180 @@ exp = project.Experiment(environment=ENV)
 # exp.add_parser(project.FastDownwardExperiment.SINGLE_SEARCH_PARSER)
 exp.add_parser(parser.get_parser())
 
-exp.add_resource("planpilot", project.SIF_PLANPILOT, symlink=True)
-exp.add_resource("planalyst", project.SIF_PLANALYST, symlink=True)
-exp.add_resource("symk", project.SIF_SYMK, symlink=True)
-exp.add_resource("kstar", project.SIF_KSTAR, symlink=True)
+# exp.add_resource("planpilot", project.SIF_PLANPILOT, symlink=True)
+# exp.add_resource("planalyst", project.SIF_PLANALYST, symlink=True)
+# exp.add_resource("symk", project.SIF_SYMK, symlink=True)
+# exp.add_resource("kstar", project.SIF_KSTAR, symlink=True)
 
 # Experiments with symk
-symk_configs = [
-    (
-        "symk-bd",
-        [
-            "--translate-options",
-            "--keep-unimportant-variables",
-            "--preprocess-options",
-            "--keep-unimportant-variables",
-            "--search-options",
-            "--search",
-            "symk_bd(plan_selection=top_k(num_plans=infinity, write_plans=false), bound=XXXXX)",
-        ],
-    ),
-]
+# symk_configs = [
+#     (
+#         "symk-bd",
+#         [
+#             "--translate-options",
+#             "--keep-unimportant-variables",
+#             "--preprocess-options",
+#             "--keep-unimportant-variables",
+#             "--search-options",
+#             "--search",
+#             "symk_bd(plan_selection=top_k(num_plans=infinity, write_plans=false), bound=XXXXX)",
+#         ],
+#     ),
+# ]
 
-symk_driver_options = DRIVER_OPTIONS
+# symk_driver_options = DRIVER_OPTIONS
 
-for config_name, config in symk_configs:
-    for instance in suites.build_suite(BENCHMARK_DIR, SUITE):
-        # Get upper bound for current instance and skip if it is unsolvable or no bound is known
-        bound = optimal_plans.get_optimal_plan_cost(instance.domain, instance.problem)
-        if bound is None:
-            continue
+# for config_name, config in symk_configs:
+#     for instance in suites.build_suite(BENCHMARK_DIR, SUITE):
+#         # Get upper bound for current instance and skip if it is unsolvable or no bound is known
+#         bound = optimal_plans.get_optimal_plan_cost(instance.domain, instance.problem)
+#         if bound is None:
+#             continue
 
-        bound = int(bound * QUALITY)
+#         bound = int(bound * QUALITY)
 
-        config_with_bound = []
-        for c in config:
-            config_with_bound.append(c.replace("bound=XXXXX", f"bound={bound+1}"))
+#         config_with_bound = []
+#         for c in config:
+#             config_with_bound.append(c.replace("bound=XXXXX", f"bound={bound+1}"))
 
-        config_driver_options = symk_driver_options
+#         config_driver_options = symk_driver_options
 
-        run = exp.add_run()
-        add_resources(run, instance)
-        set_properties(
-            run, instance, config_name, config_with_bound, config_driver_options
-        )
-        run.set_property("bound", bound)
+#         run = exp.add_run()
+#         add_resources(run, instance)
+#         set_properties(
+#             run, instance, config_name, config_with_bound, config_driver_options
+#         )
+#         run.set_property("bound", bound)
 
-        cmd = (
-            project.get_bind_cmd()
-            + ["{symk}"]
-            + config_driver_options
-            + ["{domain}", "{problem}"]
-            + config_with_bound
-        )
+#         cmd = (
+#             project.get_bind_cmd()
+#             + ["{symk}"]
+#             + config_driver_options
+#             + ["{domain}", "{problem}"]
+#             + config_with_bound
+#         )
 
-        run.add_command(
-            "planner",
-            project.get_cmd_with_timeout(cmd, f"{TIME_LIMIT}s"),
-            time_limit=TIME_LIMIT,
-            memory_limit=MEMORY_LIMIT,
-        )
+#         run.add_command(
+#             "planner",
+#             project.get_cmd_with_timeout(cmd, f"{TIME_LIMIT}s"),
+#             time_limit=TIME_LIMIT,
+#             memory_limit=MEMORY_LIMIT,
+#         )
 
-kstar_configs = [
-    (
-        "okstar-lmcut",
-        [
-            "--translate-options",
-            "--keep-unimportant-variables",
-            "--search-options",
-            "--symmetries",
-            "sym=structural_symmetries(time_bound=0,search_symmetries=oss,stabilize_initial_state=false,keep_operator_symmetries=true)",
-            "--search",
-            f"kstar(lmcut(), symmetries=sym, q={QUALITY}, dump_plans=false)",
-        ],
-    ),
-]
+# kstar_configs = [
+#     (
+#         "okstar-lmcut",
+#         [
+#             "--translate-options",
+#             "--keep-unimportant-variables",
+#             "--search-options",
+#             "--symmetries",
+#             "sym=structural_symmetries(time_bound=0,search_symmetries=oss,stabilize_initial_state=false,keep_operator_symmetries=true)",
+#             "--search",
+#             f"kstar(lmcut(), symmetries=sym, q={QUALITY}, dump_plans=false)",
+#         ],
+#     ),
+# ]
 
-kstar_driver_options = DRIVER_OPTIONS
+# kstar_driver_options = DRIVER_OPTIONS
 
-for config_name, config in kstar_configs:
-    for instance in suites.build_suite(BENCHMARK_DIR, SUITE):
-        # Get upper bound for current instance and skip if it is unsolvable or no bound is known
-        bound = optimal_plans.get_optimal_plan_cost(instance.domain, instance.problem)
-        if bound is None:
-            continue
+# for config_name, config in kstar_configs:
+#     for instance in suites.build_suite(BENCHMARK_DIR, SUITE):
+#         # Get upper bound for current instance and skip if it is unsolvable or no bound is known
+#         bound = optimal_plans.get_optimal_plan_cost(instance.domain, instance.problem)
+#         if bound is None:
+#             continue
 
-        bound = int(bound * QUALITY)
+#         bound = int(bound * QUALITY)
 
-        config_driver_options = kstar_driver_options
+#         config_driver_options = kstar_driver_options
 
-        run = exp.add_run()
-        add_resources(run, instance)
-        set_properties(run, instance, config_name, config, config_driver_options)
-        run.set_property("bound", bound)
+#         run = exp.add_run()
+#         add_resources(run, instance)
+#         set_properties(run, instance, config_name, config, config_driver_options)
+#         run.set_property("bound", bound)
 
-        cmd = (
-            project.get_bind_cmd()
-            + ["{kstar}"]
-            + config_driver_options
-            + ["{domain}", "{problem}"]
-            + config
-        )
+#         cmd = (
+#             project.get_bind_cmd()
+#             + ["{kstar}"]
+#             + config_driver_options
+#             + ["{domain}", "{problem}"]
+#             + config
+#         )
 
-        run.add_command(
-            "planner",
-            project.get_cmd_with_timeout(cmd, f"{TIME_LIMIT}s"),
-            time_limit=TIME_LIMIT,
-            memory_limit=MEMORY_LIMIT,
-        )
+#         run.add_command(
+#             "planner",
+#             project.get_cmd_with_timeout(cmd, f"{TIME_LIMIT}s"),
+#             time_limit=TIME_LIMIT,
+#             memory_limit=MEMORY_LIMIT,
+#         )
 
-        # Remove all outpus.sas files
-        run.add_command(
-            "cleanup-output",
-            [
-                sys.executable,
-                "-c",
-                "import glob, os; [os.remove(f) for f in glob.glob('output.sas')]",
-            ],
-        )
+#         # Remove all outpus.sas files
+#         run.add_command(
+#             "cleanup-output",
+#             [
+#                 sys.executable,
+#                 "-c",
+#                 "import glob, os; [os.remove(f) for f in glob.glob('output.sas')]",
+#             ],
+#         )
 
 
-# Experiments with Planalyst
-planalyst_configs = [
-    ("planalyst-ddnnf", ["--method", "ddnnf-compiler"]),
-]
+# # Experiments with Planalyst
+# planalyst_configs = [
+#     ("planalyst-ddnnf", ["--method", "ddnnf-compiler"]),
+# ]
 
-for config_name, config in planalyst_configs:
-    for instance in suites.build_suite(BENCHMARK_DIR, SUITE):
-        # Get upper bound for current instance and skip if it is unsolvable or no bound is known
-        bound = optimal_plans.get_optimal_plan_cost(instance.domain, instance.problem)
-        if bound is None:
-            continue
+# for config_name, config in planalyst_configs:
+#     for instance in suites.build_suite(BENCHMARK_DIR, SUITE):
+#         # Get upper bound for current instance and skip if it is unsolvable or no bound is known
+#         bound = optimal_plans.get_optimal_plan_cost(instance.domain, instance.problem)
+#         if bound is None:
+#             continue
 
-        bound = int(bound * QUALITY)
+#         bound = int(bound * QUALITY)
 
-        full_config = config[:]
-        full_config += ["--horizon", str(bound)]
+#         full_config = config[:]
+#         full_config += ["--horizon", str(bound)]
 
-        run = exp.add_run()
-        add_resources(run, instance)
-        set_properties(run, instance, config_name, full_config, [])
-        run.set_property("bound", bound)
+#         run = exp.add_run()
+#         add_resources(run, instance)
+#         set_properties(run, instance, config_name, full_config, [])
+#         run.set_property("bound", bound)
 
-        cmd = (
-            project.get_bind_cmd()
-            + ["{planalyst}"]
-            + ["--domain", "{domain}"]
-            + ["--instance", "{problem}"]
-            + full_config
-        )
+#         cmd = (
+#             project.get_bind_cmd()
+#             + ["{planalyst}"]
+#             + ["--domain", "{domain}"]
+#             + ["--instance", "{problem}"]
+#             + full_config
+#         )
 
-        run.add_command(
-            "planner",
-            project.get_cmd_with_timeout(cmd, f"{TIME_LIMIT}s"),
-            time_limit=TIME_LIMIT,
-            memory_limit=MEMORY_LIMIT,
-        )
+#         run.add_command(
+#             "planner",
+#             project.get_cmd_with_timeout(cmd, f"{TIME_LIMIT}s"),
+#             time_limit=TIME_LIMIT,
+#             memory_limit=MEMORY_LIMIT,
+#         )
 
-        # Remove all *.cnf files
-        run.add_command(
-            "cleanup-cnf",
-            [
-                sys.executable,
-                "-c",
-                "import glob, os; [os.remove(f) for f in glob.glob('*.cnf')]",
-            ],
-        )
-        # Remove gmon.out file
-        run.add_command(
-            "cleanup-gmon",
-            [
-                sys.executable,
-                "-c",
-                "import glob, os; [os.remove(f) for f in glob.glob('gmon.out')]",
-            ],
-        )
+#         # Remove all *.cnf files
+#         run.add_command(
+#             "cleanup-cnf",
+#             [
+#                 sys.executable,
+#                 "-c",
+#                 "import glob, os; [os.remove(f) for f in glob.glob('*.cnf')]",
+#             ],
+#         )
+#         # Remove gmon.out file
+#         run.add_command(
+#             "cleanup-gmon",
+#             [
+#                 sys.executable,
+#                 "-c",
+#                 "import glob, os; [os.remove(f) for f in glob.glob('gmon.out')]",
+#             ],
+#         )
 
 # Experiments with Planpilot
 fixed_plan_fractions = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
@@ -328,10 +328,10 @@ exp.add_step("parse", exp.parse)
 exp.add_fetcher(name="fetch")
 
 config_names = (
-    [x[0] for x in kstar_configs]
-    + [x[0] for x in symk_configs]
-    + [x[0] for x in planalyst_configs]
-    + planpilot_config_names
+    # [x[0] for x in kstar_configs]
+    # + [x[0] for x in symk_configs]
+    # + [x[0] for x in planalyst_configs]
+    planpilot_config_names
 )
 
 plan_number_filter = PlanNumberFilter()
@@ -362,10 +362,11 @@ exp.add_report(
 exp.add_report(
     AbsoluteReport(
         attributes=TABLE_ATTRIBUTES,
-        filter_algorithm=[x[0] for x in kstar_configs]
-        + [x[0] for x in symk_configs]
-        + [x[0] for x in planalyst_configs]
-        + [x for x in planpilot_config_names if "0.0" in x],
+        filter_algorithm=
+        # [x[0] for x in kstar_configs]
+        # + [x[0] for x in symk_configs]
+        # + [x[0] for x in planalyst_configs]
+        [x for x in planpilot_config_names if "0.0" in x],
         filter=[
             plan_number_filter.store_attribute,
             plan_number_filter.check_consistency,
@@ -404,9 +405,9 @@ exp.add_report(
     CactusPlot(
         attributes=["coverage", "total_time"],
         filter_algorithm=[
-            "okstar-lmcut",
-            "symk-bd",
-            "planalyst-ddnnf",
+            # "okstar-lmcut",
+            # "symk-bd",
+            # "planalyst-ddnnf",
             "planpilot-count-0.0",
             "planpilot-count-0.5",
             "planpilot-count-0.9",

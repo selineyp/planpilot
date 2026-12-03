@@ -12,7 +12,7 @@ from lab.reports import Attribute
 from lab.environments import (
     BaselSlurmEnvironment,
     LocalEnvironment,
-    TetralithEnvironment,
+    #TetralithEnvironment,
 )
 
 # Silence import-unused messages. Experiment scripts may use these imports.
@@ -23,7 +23,7 @@ assert (
     and LocalEnvironment
     and ScatterPlotReport
     and TaskwiseReport
-    and TetralithEnvironment
+#    and TetralithEnvironment
 )
 
 PLANPILOT_BENCHMARKS_DIR = os.environ["PLANPILOT_BENCHMARKS"]
@@ -45,16 +45,16 @@ SIF_KSTAR = os.path.join(PLANNER_IMAGE_PATH, "kstar.sif")
 DIR = Path(__file__).resolve().parent
 NODE = platform.node()
 # Cover both the Basel and Linköping clusters for simplicity.
-REMOTE = NODE.endswith((".scicore.unibas.ch", ".cluster.bc2.ch")) or re.match(
-    r"tetralith\d+\.nsc\.liu\.se|n\d+", NODE
-)
+# REMOTE = NODE.endswith((".scicore.unibas.ch", ".cluster.bc2.ch")) or re.match(
+#     r"tetralith\d+\.nsc\.liu\.se|n\d+", NODE
+# )
 
 
 def get_bind_cmd():
     cmd = ["singularity", "run"]
-    if REMOTE:
-        for fr, to in REMOTE_BINDS:
-            cmd += ["--bind", f"{fr}:{to}"]
+    # if REMOTE:
+    #     for fr, to in REMOTE_BINDS:
+    #         cmd += ["--bind", f"{fr}:{to}"]
     return cmd
 
 
