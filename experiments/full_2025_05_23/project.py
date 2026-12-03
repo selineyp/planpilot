@@ -27,7 +27,7 @@ assert (
 )
 
 PLANPILOT_BENCHMARKS_DIR = os.environ["PLANPILOT_BENCHMARKS"]
-IPC_BENCHMARKS_DIR = os.environ["DOWNWARD_BENCHMARKS"]
+#IPC_BENCHMARKS_DIR = os.environ["DOWNWARD_BENCHMARKS"]
 
 REMOTE_BINDS = [
     (os.environ["HOME"], os.environ["HOME"]),
