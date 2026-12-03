@@ -32,7 +32,7 @@ jobs:
       - name: Run planpilot experiments
         env:
           PLANPILOT_BENCHMARKS: "benchmarks"
-          PLANNER_IMAGES: "${{ github.workspace }}/planpilot.sif"
+          PLANNER_IMAGES: "${{ github.workspace }}"
         run: |
           python3 experiments/full_2025_05_23/experiments.py 1
 
