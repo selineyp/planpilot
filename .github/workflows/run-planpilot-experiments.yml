@@ -1,0 +1,44 @@
+name: Build planpilot experiments
+
+on:
+  workflow_dispatch:
+
+jobs:
+  run-experiments:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: "3.12"
+
+      - name: Install Apptainer
+        uses: eWaterCycle/setup-apptainer@v3
+        with:
+          apptainer-version: latest
+        
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install lab
+
+      - name: Build planpilot sif
+        run: 
+          apptainer build planpilot.sif Apptainer.planpilot
+        
+      - name: Run planpilot experiments
+        env:
+          PLANPILOT_BENCHMARKS: "benchmarks"
+          PLANNER_IMAGES: "${{ github.workspace }}/planpilot.sif"
+        run: |
+          python3 experiments/full_2025_05_23/experiments.py 1
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: planpilot-sif
+          path: planpilot.sif
+          retention-days: 7
