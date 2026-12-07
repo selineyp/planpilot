@@ -403,23 +403,18 @@ exp.add_report(
     name="facet_list_report",
 )
 
+# Figure 5 of the paper, restricted to PlanPilot's facet computation.
+# "PlanPilot 70%" means 70% of the time steps are free, i.e. 30% of the
+# optimal plan's actions are fixed (plan fraction 0.3).
 exp.add_report(
     CactusPlot(
         attributes=["coverage", "total_time"],
         max_time=TIME_LIMIT,
-        filter_algorithm=[
-            # "okstar-lmcut",
-            # "symk-bd",
-            # "planalyst-ddnnf",
-            "planpilot-count-0.0",
-            "planpilot-count-0.5",
-            "planpilot-count-0.9",
-            "planpilot-reason-facets-0.0",
-            "planpilot-reason-facets-0.5",
-            "planpilot-reason-facets-0.9",
-            "planpilot-list-facets-0.0",
-            "planpilot-list-facets-0.5",
-            "planpilot-list-facets-0.9",
+        lines=[
+            ("planpilot-reason-facets-0.0", "PlanPilot (reason facets)", "#1f77b4", False),
+            ("planpilot-reason-facets-0.3", "PlanPilot 70% (reason facets)", "#1f77b4", True),
+            ("planpilot-list-facets-0.0", "PlanPilot (enum facets)", "#d62728", False),
+            ("planpilot-list-facets-0.3", "PlanPilot 70% (enum facets)", "#d62728", True),
         ],
     ),
     name="cactus_plot",

@@ -3,6 +3,8 @@ import os
 from downward.reports import PlanningReport
 
 
+MIN_TIME = 0.1
+
 TEX_HEADER = r"""
 \documentclass{standalone}
 \usepackage{pgfplots}
@@ -11,12 +13,13 @@ TEX_HEADER = r"""
 
 \begin{tikzpicture}
 \begin{axis}[
-    xlabel={Time},
-    ylabel={\#Solved Task},
+    xlabel={Time in seconds},
+    ylabel={\# Solved Reasoning Tasks},
     xmode=log,
     xmin=0.1,
     ymin=0,
-    legend style={at={(2.0,0.5)}, anchor=east},
+    legend columns=2,
+    legend style={at={(0.5,-0.2)}, anchor=north, font=\small},
     grid=both,
 ]
 """
@@ -30,67 +33,64 @@ TEX_FOOTER = r"""
 
 
 class CactusPlot(PlanningReport):
-    """Example plotting coverage over time:
+    """Inverted cactus plot: number of solved tasks over time (cf. Figure 5
+    of the PlanPilot paper).
 
-    CactusPlot(attributes=["coverage", "planner_time"])
+    CactusPlot(attributes=["coverage", "total_time"])
 
+    `lines` optionally fixes which algorithms are drawn, in which order and
+    how: a list of (algorithm, legend label, color, dashed) tuples. Without
+    it, every algorithm is drawn with its own name as label.
     """
 
-    def __init__(self, attributes=None, max_time=1800, **kwargs):
+    def __init__(self, attributes=None, max_time=1800, lines=None, **kwargs):
         try:
             self.cumulative_attribute, self.time_attribute = attributes
         except ValueError:
             raise ValueError("CactusPlot needs exactly two attributes.") from None
+        if lines and "filter_algorithm" not in kwargs:
+            kwargs["filter_algorithm"] = [line[0] for line in lines]
         super().__init__(attributes=attributes, **kwargs)
         self.max_time = max_time
+        self.lines = lines
+
+    def _coords(self, algo):
+        runtimes = sorted(
+            max(float(run[self.time_attribute]), MIN_TIME)
+            for run in self.runs.values()
+            if run["algorithm"] == algo
+            and run.get(self.cumulative_attribute)
+            and run.get(self.time_attribute) is not None
+        )
+        # Step up by one at each solve time, starting from 0 solved.
+        coords = [(MIN_TIME, 0)]
+        for solved, runtime in enumerate(runtimes, start=1):
+            coords.append((runtime, solved))
+        coords.append((self.max_time, len(runtimes)))
+        return coords
 
     def write(self):
-        lines = [TEX_HEADER, ""]
-        series = {}
-        for algo in self.algorithms:
-            runtimes = []
-            for run in self.runs.values():
-                if run["algorithm"] != algo:
-                    continue
-                if run.get(self.cumulative_attribute):
-                    runtimes.append(int(run[self.time_attribute]))
-            runtimes.sort()
-            cumulative_value = len(runtimes)
-            coords = []
-            last_runtime = None
-            for runtime in reversed(runtimes):
-                if last_runtime is None or runtime < last_runtime:
-                    x = runtime
-                    y = cumulative_value
-                    coords.append((x, y))
-                cumulative_value -= 1
-                last_runtime = runtime
-            coords = list(reversed(coords))
+        lines = self.lines or [(algo, algo, None, False) for algo in self.algorithms]
 
-            if len(coords) > 0:
-                first_coord = coords[0]
-                x, y = first_coord
-
-                # Prepend cumulative value of first entry at x=1 (log scale)
-                if x == 0:
-                    coords.insert(0, (0.5, y))
-
-            # Starting point for log scale
-            coords.insert(0, (0.1, 0))
-
-            cumulative_value = len(runtimes)
-            coord = (self.max_time, cumulative_value)
-            if coords[-1] != coord:
-                coords.append(coord)
-
-            series[algo] = coords
-            lines.append("\\addplot coordinates {")
-            lines.append(" ".join(f"({x}, {y})" for x, y in coords))
-            lines.append("};")
-            lines.append(f"\\addlegendentry{{{algo}}}")
-            lines.append("")
-        lines.append(TEX_FOOTER)
-        tex = "\n".join(lines)
+        tex = [TEX_HEADER]
+        series = []
+        for algo, label, color, dashed in lines:
+            coords = self._coords(algo)
+            series.append((label, color, dashed, coords))
+            options = ["const plot", "thick", "no markers"]
+            if color:
+                options.append(f"color={{rgb,255:red,{int(color[1:3], 16)};"
+                               f"green,{int(color[3:5], 16)};blue,{int(color[5:7], 16)}}}")
+            if dashed:
+                options.append("dashed")
+            tex.append(f"\\addplot[{', '.join(options)}] coordinates {{")
+            tex.append(" ".join(f"({x}, {y})" for x, y in coords))
+            tex.append("};")
+            tex_label = label.replace("%", r"\%")
+            tex.append(f"\\addlegendentry{{{tex_label}}}")
+            tex.append("")
+        tex.append(TEX_FOOTER)
+        tex = "\n".join(tex)
         print(tex)
 
         outfile = getattr(self, "outfile", None)
@@ -107,18 +107,34 @@ class CactusPlot(PlanningReport):
 
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
+        from matplotlib.ticker import MaxNLocator
 
-        fig, ax = plt.subplots(figsize=(9, 5))
-        for algo, coords in series.items():
+        fig, ax = plt.subplots(figsize=(6.5, 5))
+        for label, color, dashed, coords in series:
             xs, ys = zip(*coords)
-            ax.step(xs, ys, where="post", label=algo)
+            ax.step(
+                xs,
+                ys,
+                where="post",
+                label=label,
+                color=color,
+                linestyle="--" if dashed else "-",
+                linewidth=1.8,
+            )
         ax.set_xscale("log")
-        ax.set_xlim(left=0.1)
+        ax.set_xlim(MIN_TIME, self.max_time)
         ax.set_ylim(bottom=0)
-        ax.set_xlabel("Time")
-        ax.set_ylabel("#Solved tasks")
-        ax.grid(True, which="both", alpha=0.3)
-        ax.legend(loc="center left", bbox_to_anchor=(1.02, 0.5), fontsize="small")
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.set_xlabel("Time in seconds")
+        ax.set_ylabel("# Solved Reasoning Tasks")
+        ax.grid(True, which="major", alpha=0.3)
+        ax.legend(
+            loc="upper center",
+            bbox_to_anchor=(0.5, -0.14),
+            ncol=2,
+            fontsize="small",
+            frameon=False,
+        )
         fig.tight_layout()
-        fig.savefig(path, dpi=150)
+        fig.savefig(path, dpi=200, bbox_inches="tight")
         plt.close(fig)

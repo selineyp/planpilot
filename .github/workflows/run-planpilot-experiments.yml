@@ -42,7 +42,11 @@ jobs:
         run: python3 experiments/full_2025_05_23/experiments.py parse
 
       - name: "Experiments step 4: fetch"
-        run: python3 experiments/full_2025_05_23/experiments.py fetch
+        run: |
+          # The repo ships old results in experiments-eval; fetch would ask
+          # interactively whether to overwrite them, which fails in CI.
+          rm -rf experiments/full_2025_05_23/data/experiments-eval
+          python3 experiments/full_2025_05_23/experiments.py fetch
 
       - name: "Experiments step 5: full report"
         run: python3 experiments/full_2025_05_23/experiments.py full_report
