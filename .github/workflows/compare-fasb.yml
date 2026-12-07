@@ -10,11 +10,11 @@ on:
   workflow_dispatch:
     inputs:
       fasb_ref:
-        description: "Commit, branch or tag of selineyp/fasb to test"
-        default: "05435d34211ecb8da1c4a7f3af322dc8de1b54fe"
+        description: "Commit, branch or tag of selineyp/fasb to test (default: modelopt-fix)"
+        default: "d70b94eb6ec3085139eb66d7f58459e6a09478e0"
 
 env:
-  FASB_REF: ${{ inputs.fasb_ref || '05435d34211ecb8da1c4a7f3af322dc8de1b54fe' }}
+  FASB_REF: ${{ inputs.fasb_ref || 'd70b94eb6ec3085139eb66d7f58459e6a09478e0' }}
   PLANPILOT_BENCHMARKS: ${{ github.workspace }}/benchmarks
   PLANNER_IMAGES: ${{ github.workspace }}/images
   EXP: experiments/full_2025_05_23/fasb_comparison.py
@@ -69,6 +69,37 @@ jobs:
             fi
           done
           sha256sum images/*.sif
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install lab
+
+      # A few minutes instead of hours: both images on one small, heavily
+      # constrained task with all three scripts. Fails (and stops the
+      # workflow) if a version does not solve it, its output does not match
+      # the parser, or the versions disagree on plans or facets.
+      - name: Smoke test planpilot with both fasb versions
+        run: |
+          python3 experiments/full_2025_05_23/smoke_test.py \
+            --benchmarks benchmarks \
+            --image orig=images/planpilot-orig.sif \
+            --image new=images/planpilot-new.sif \
+            --log-dir smoke-test
+
+      - name: Upload smoke test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-test-logs
+          path: smoke-test
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload images
         uses: actions/upload-artifact@v4
