@@ -29,16 +29,16 @@ jobs:
         run: 
           apptainer build planpilot.sif Apptainer.planpilot
         
-      - name: Run planpilot experiments
+      - name: Run planpilot experiments build
         env:
-          PLANPILOT_BENCHMARKS: "benchmarks"
-          PLANNER_IMAGES: "${{ github.workspace }}/planpilot.sif"
+          PLANPILOT_BENCHMARKS: "${{ github.workspace }}/benchmarks"
+          PLANNER_IMAGES: "${{ github.workspace }}"
         run: |
           python3 experiments/full_2025_05_23/experiments.py 1
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: planpilot-sif
-          path: planpilot.sif
-          retention-days: 7
+      - name: Run planpilot experiments start
+        env:
+          PLANPILOT_BENCHMARKS: "${{ github.workspace }}/benchmarks"
+          PLANNER_IMAGES: "${{ github.workspace }}"
+        run: |
+          python3 experiments/full_2025_05_23/experiments.py 2

@@ -64,7 +64,7 @@ exp = project.Experiment(environment=ENV)
 # exp.add_parser(project.FastDownwardExperiment.SINGLE_SEARCH_PARSER)
 exp.add_parser(parser.get_parser())
 
-# exp.add_resource("planpilot", project.SIF_PLANPILOT, symlink=True)
+exp.add_resource("planpilot", project.SIF_PLANPILOT, symlink=True)
 # exp.add_resource("planalyst", project.SIF_PLANALYST, symlink=True)
 # exp.add_resource("symk", project.SIF_SYMK, symlink=True)
 # exp.add_resource("kstar", project.SIF_KSTAR, symlink=True)
