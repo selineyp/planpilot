@@ -1,5 +1,7 @@
 #! /usr/bin/env python3
 
+import os
+
 import optimal_plans
 import plan_constraints
 import project
@@ -404,6 +406,7 @@ exp.add_report(
 exp.add_report(
     CactusPlot(
         attributes=["coverage", "total_time"],
+        max_time=TIME_LIMIT,
         filter_algorithm=[
             # "okstar-lmcut",
             # "symk-bd",
@@ -418,7 +421,9 @@ exp.add_report(
             "planpilot-list-facets-0.5",
             "planpilot-list-facets-0.9",
         ],
-    )
+    ),
+    name="cactus_plot",
+    outfile=os.path.join(exp.eval_dir, "cactus_plot.tex"),
 )
 
 

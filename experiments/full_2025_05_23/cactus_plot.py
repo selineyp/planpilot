@@ -1,3 +1,5 @@
+import os
+
 from downward.reports import PlanningReport
 
 
@@ -43,8 +45,8 @@ class CactusPlot(PlanningReport):
         self.max_time = max_time
 
     def write(self):
-        print(TEX_HEADER)
-        print()
+        lines = [TEX_HEADER, ""]
+        series = {}
         for algo in self.algorithms:
             runtimes = []
             for run in self.runs.values():
@@ -81,10 +83,42 @@ class CactusPlot(PlanningReport):
             if coords[-1] != coord:
                 coords.append(coord)
 
-            print("\\addplot coordinates {")
-            for x, y in coords:
-                print(f"({x}, {y})", end=" ")
-            print("};")
-            print(f"\\addlegendentry{{{algo}}}")
-            print()
-        print(TEX_FOOTER)
+            series[algo] = coords
+            lines.append("\\addplot coordinates {")
+            lines.append(" ".join(f"({x}, {y})" for x, y in coords))
+            lines.append("};")
+            lines.append(f"\\addlegendentry{{{algo}}}")
+            lines.append("")
+        lines.append(TEX_FOOTER)
+        tex = "\n".join(lines)
+        print(tex)
+
+        outfile = getattr(self, "outfile", None)
+        if not outfile:
+            return
+        base, _ = os.path.splitext(outfile)
+        os.makedirs(os.path.dirname(os.path.abspath(outfile)), exist_ok=True)
+        with open(base + ".tex", "w") as f:
+            f.write(tex)
+        self._write_png(series, base + ".png")
+
+    def _write_png(self, series, path):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        fig, ax = plt.subplots(figsize=(9, 5))
+        for algo, coords in series.items():
+            xs, ys = zip(*coords)
+            ax.step(xs, ys, where="post", label=algo)
+        ax.set_xscale("log")
+        ax.set_xlim(left=0.1)
+        ax.set_ylim(bottom=0)
+        ax.set_xlabel("Time")
+        ax.set_ylabel("#Solved tasks")
+        ax.grid(True, which="both", alpha=0.3)
+        ax.legend(loc="center left", bbox_to_anchor=(1.02, 0.5), fontsize="small")
+        fig.tight_layout()
+        fig.savefig(path, dpi=150)
+        plt.close(fig)
