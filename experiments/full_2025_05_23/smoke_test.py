@@ -1,11 +1,13 @@
 #! /usr/bin/env python3
 """Quick check that PlanPilot images work before the long experiment.
 
-Runs PlanPilot from every given image on one small, heavily constrained task
-with each fasb script (count plans, enum facets, reason facets), exactly as
-the experiments call it, and parses the output with the experiments' parser.
-Fails if any run does not solve the task, or if the images disagree on the
-number of plans, the number of facets or the list of facets.
+Runs PlanPilot from every given image on one small, constrained task with
+each fasb script (count plans, enum facets, reason facets), exactly as the
+experiments call it, and parses the output with the experiments' parser.
+Fails if any run does not solve the task, if the task has no facets (then
+the facet scripts are not really tested; pick a lower --fraction), or if the
+images disagree on the number of plans, the list of facets, or the reason
+values (facet count and significance after fixing each facet).
 
     smoke_test.py --benchmarks benchmarks \\
         --image orig=images/planpilot-orig.sif --image new=images/planpilot-new.sif
@@ -42,6 +44,47 @@ def parse(stdout):
     return props
 
 
+def reason_values(lines):
+    """Facet-reason lines "<significance> <facet count> <facet>" as
+    {facet: (significance, count)}; unparsable lines are kept as-is."""
+    values, other = {}, []
+    for line in lines:
+        parts = line.split(maxsplit=2)
+        try:
+            values[parts[2]] = (float(parts[0]), int(parts[1]))
+        except (IndexError, ValueError):
+            other.append(line)
+    return values, other
+
+
+def compare_reasons(ref_name, ref_lines, name, lines, show=5):
+    ref, ref_other = reason_values(ref_lines)
+    new, new_other = reason_values(lines)
+    errors = []
+    if ref_other or new_other:
+        errors.append(
+            f"reason-facets: lines not of the form '<significance> <count> <facet>': "
+            f"{ref_name}: {ref_other[:show]}, {name}: {new_other[:show]}"
+        )
+    if set(ref) != set(new):
+        errors.append(
+            f"reason-facets: different facets; only in {ref_name}: "
+            f"{sorted(set(ref) - set(new))[:show]}, only in {name}: "
+            f"{sorted(set(new) - set(ref))[:show]}"
+        )
+    differing = [
+        f"{facet}: {ref_name}={ref[facet]} {name}={new[facet]}"
+        for facet in sorted(set(ref) & set(new))
+        if ref[facet][1] != new[facet][1] or abs(ref[facet][0] - new[facet][0]) > 1e-3
+    ]
+    if differing:
+        errors.append(
+            f"reason-facets: (significance, count) differs for {len(differing)} of "
+            f"{len(set(ref) & set(new))} facets, e.g. " + "; ".join(differing[:show])
+        )
+    return errors
+
+
 def tail(text, lines=40):
     return "\n".join(text.splitlines()[-lines:])
 
@@ -51,7 +94,9 @@ def main():
     ap.add_argument("--benchmarks", required=True)
     ap.add_argument("--image", action="append", required=True, metavar="NAME=PATH")
     ap.add_argument("--task", default="beluga-exp-solvable:problem_32_s75_j3_r2_oc25_f3.pddl")
-    ap.add_argument("--fraction", type=float, default=0.9)
+    # 0.7: 70% of the optimal plan's actions fixed. Leaves facets to compute
+    # while staying fast; 0.9 leaves a single plan and no facets.
+    ap.add_argument("--fraction", type=float, default=0.7)
     ap.add_argument("--timeout", type=int, default=600, help="seconds per run")
     ap.add_argument("--log-dir", default="smoke-test")
     args = ap.parse_args()
@@ -111,6 +156,16 @@ def main():
                 print(f"---- {label}: last lines of stdout ----\n{tail(stdout)}")
                 print(f"---- {label}: last lines of stderr ----\n{tail(stderr)}")
 
+    # The facet scripts must have had something to compute.
+    for name, _ in images:
+        for script_name in ("list-facets", "reason-facets"):
+            props = results[(name, script_name)]
+            if props.get("coverage") == 1 and not props.get("num_facets"):
+                errors.append(
+                    f"{name} / {script_name}: no facets at plan fraction {args.fraction}, "
+                    "so facet computation is not tested; use a lower --fraction"
+                )
+
     # The versions must agree on what they compute.
     reference = images[0][0]
     for script_name, _ in SCRIPTS:
@@ -131,6 +186,10 @@ def main():
                 errors.append(
                     f"{script_name}: facet lists differ; only in {reference}: {only_ref[:5]}, "
                     f"only in {name}: {only_other[:5]}"
+                )
+            if "facet_reason" in ref:
+                errors += compare_reasons(
+                    reference, ref["facet_reason"], name, other.get("facet_reason", [])
                 )
 
     if errors:

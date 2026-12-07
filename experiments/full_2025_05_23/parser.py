@@ -71,6 +71,9 @@ def add_fasb_num_facets(content, props):
 
             if "INFO :::" in line:
                 break
+            # The improved fasb prints its own timing after the facets.
+            if line.startswith("time elapsed:"):
+                continue
             props["facet_reason"].append(line)
 
         props["num_facets"] = len(props["facet_reason"])
