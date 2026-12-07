@@ -76,6 +76,13 @@ def add_fasb_num_facets(content, props):
         props["num_facets"] = len(props["facet_reason"])
 
 
+def add_out_of_memory(content, props):
+    # Printed by run_limited.py: 1 if the run hit the memory limit.
+    match = re.search(r"Out of memory: (yes|no)", content)
+    if match:
+        props["out_of_memory"] = int(match.group(1) == "yes")
+
+
 class CustomParser(Parser):
     def __init__(self):
         Parser.__init__(self)
@@ -86,6 +93,9 @@ def get_parser():
     parser.add_pattern("num_plans", r"Number of plans: (.+)", type=int)
     parser.add_pattern("total_time", r"Total time: (.+)s", type=float)
     parser.add_pattern("total_time", r"Planalyst time: (.+)s", type=float)
+    # Printed by run_limited.py (fasb comparison experiment only).
+    parser.add_pattern("memory", r"Peak memory: (.+) MB", type=float)
+    parser.add_function(add_out_of_memory)
     parser.add_function(add_coverage)
     parser.add_function(add_fasb_num_plans)
     parser.add_function(add_fasb_num_facets)

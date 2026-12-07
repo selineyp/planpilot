@@ -55,9 +55,6 @@ SUITE = [
     "beluga-exp-solvable:problem_32_s75_j3_r2_oc25_f3.pddl",
 ]
 ENV = project.LocalEnvironment(processes=4)
-# override time limit
-TIME_LIMIT = 120
-DRIVER_OPTIONS += ["--overall-time-limit", f"{TIME_LIMIT}s"]
 
 exp = project.Experiment(environment=ENV)
 

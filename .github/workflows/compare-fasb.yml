@@ -1,0 +1,230 @@
+name: Compare original and new fasb
+
+# Runs PlanPilot with the original fasb and with the improved one
+# (selineyp/fasb at FASB_REF) on the same tasks, with the paper's limits:
+# 30 min and 3.5 GiB per run. The 10 plan fractions run as 10 parallel jobs;
+# each job runs both fasb versions, so every old/new pair shares a machine.
+# The last job merges all results and makes the plots and reports.
+
+on:
+  workflow_dispatch:
+    inputs:
+      fasb_ref:
+        description: "Commit, branch or tag of selineyp/fasb to test"
+        default: "05435d34211ecb8da1c4a7f3af322dc8de1b54fe"
+
+env:
+  FASB_REF: ${{ inputs.fasb_ref || '05435d34211ecb8da1c4a7f3af322dc8de1b54fe' }}
+  PLANPILOT_BENCHMARKS: ${{ github.workspace }}/benchmarks
+  PLANNER_IMAGES: ${{ github.workspace }}/images
+  EXP: experiments/full_2025_05_23/fasb_comparison.py
+  EXP_DATA: experiments/full_2025_05_23/data/fasb_comparison
+  EVAL_DIR: experiments/full_2025_05_23/data/fasb_comparison-eval
+
+jobs:
+  build-images:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout planpilot
+        uses: actions/checkout@v4
+
+      - name: Install Apptainer
+        uses: eWaterCycle/setup-apptainer@v3
+        with:
+          apptainer-version: latest
+
+      - name: Build image with original fasb
+        run: |
+          mkdir -p images
+          apptainer build images/planpilot-orig.sif Apptainer.planpilot
+
+      - name: Checkout new fasb
+        uses: actions/checkout@v4
+        with:
+          repository: selineyp/fasb
+          ref: ${{ env.FASB_REF }}
+          path: fasb-src
+
+      - name: Build new fasb (interpreter)
+        working-directory: fasb-src
+        run: |
+          cargo build --release --features interpreter
+          git log -1 --format='Building fasb %H: %s'
+
+      - name: Build image with new fasb
+        run: |
+          cp fasb-src/target/release/fasb bin/fasb_interpreter
+          # Keep the Rust build out of the image's build context.
+          rm -rf fasb-src
+          apptainer build images/planpilot-new.sif Apptainer.planpilot
+
+      - name: Check fasb runs inside both images
+        run: |
+          for image in images/planpilot-orig.sif images/planpilot-new.sif; do
+            echo "== $image"
+            missing=$(apptainer exec "$image" ldd /tools/bin/fasb_interpreter | grep "not found" || true)
+            if [ -n "$missing" ]; then
+              echo "::error::$image is missing libraries for fasb_interpreter: $missing"
+              exit 1
+            fi
+          done
+          sha256sum images/*.sif
+
+      - name: Upload images
+        uses: actions/upload-artifact@v4
+        with:
+          name: planpilot-images
+          path: images/*.sif
+          retention-days: 3
+
+  run:
+    needs: build-images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        fraction: ["0.0", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9"]
+    env:
+      PLANPILOT_FRACTIONS: ${{ matrix.fraction }}
+      PLANPILOT_PROCESSES: "3"
+      PLANPILOT_CGROUP: /sys/fs/cgroup/planpilot
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Apptainer
+        uses: eWaterCycle/setup-apptainer@v3
+        with:
+          apptainer-version: latest
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install lab matplotlib
+
+      - name: Download images
+        uses: actions/download-artifact@v4
+        with:
+          name: planpilot-images
+          path: images
+
+      # Each run gets its own child cgroup of $PLANPILOT_CGROUP with
+      # memory.max = 3.5 GiB and no swap (see run_limited.py). The experiment
+      # process lives in $PLANPILOT_CGROUP/main, so it may move runs into
+      # their own cgroups without root.
+      - name: Set up memory limit (cgroup v2)
+        run: |
+          echo "Controllers at the root: $(cat /sys/fs/cgroup/cgroup.subtree_control)"
+          sudo mkdir -p "$PLANPILOT_CGROUP"
+          echo "+memory" | sudo tee "$PLANPILOT_CGROUP/cgroup.subtree_control" > /dev/null
+          sudo mkdir -p "$PLANPILOT_CGROUP/main"
+          sudo chown -R "$(id -u):$(id -g)" "$PLANPILOT_CGROUP"
+
+      - name: Check the memory limit works
+        run: |
+          echo $$ | sudo tee "$PLANPILOT_CGROUP/main/cgroup.procs" > /dev/null
+          wrapper=experiments/full_2025_05_23/run_limited.py
+          out=$(python3 "$wrapper" --memory-mb 100 --cgroup-root "$PLANPILOT_CGROUP" -- \
+                  python3 -c "b = bytearray(300 * 1024 * 1024); b[::4096] = b'x' * len(b[::4096])" || true)
+          echo "$out"
+          echo "$out" | grep -q "Out of memory: yes" || { echo "::error::300 MB under a 100 MB limit was not stopped"; exit 1; }
+          out=$(python3 "$wrapper" --memory-mb 100 --cgroup-root "$PLANPILOT_CGROUP" -- \
+                  python3 -c "b = bytearray(20 * 1024 * 1024); b[::4096] = b'x' * len(b[::4096])")
+          echo "$out"
+          echo "$out" | grep -q "Out of memory: no" || { echo "::error::20 MB under a 100 MB limit failed"; exit 1; }
+
+      - name: "Experiments step 1: build"
+        run: python3 "$EXP" build
+
+      - name: "Experiments step 2: start runs"
+        run: |
+          echo $$ | sudo tee "$PLANPILOT_CGROUP/main/cgroup.procs" > /dev/null
+          python3 "$EXP" start
+
+      - name: "Experiments step 3: parse"
+        run: python3 "$EXP" parse
+
+      - name: "Experiments step 4: fetch"
+        run: python3 "$EXP" fetch
+
+      - name: Upload results of this fraction
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-fraction-${{ matrix.fraction }}
+          path: ${{ env.EVAL_DIR }}/properties
+          retention-days: 7
+
+      - name: Upload run logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: run-logs-fraction-${{ matrix.fraction }}
+          path: |
+            ${{ env.EXP_DATA }}/runs-*/*/run.log
+            ${{ env.EXP_DATA }}/runs-*/*/run.err
+            ${{ env.EXP_DATA }}/runs-*/*/driver.log
+            ${{ env.EXP_DATA }}/runs-*/*/properties
+          if-no-files-found: ignore
+          retention-days: 7
+
+  report:
+    needs: run
+    if: always() && needs.run.result != 'skipped'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install lab matplotlib
+
+      - name: Download results of all fractions
+        uses: actions/download-artifact@v4
+        with:
+          pattern: results-fraction-*
+          path: job-results
+
+      - name: Merge results
+        env:
+          PLANPILOT_MERGE_DIR: ${{ github.workspace }}/job-results
+        run: |
+          # The experiment script expects the images to exist; reports don't use them.
+          mkdir -p images && touch images/planpilot-orig.sif images/planpilot-new.sif
+          ls job-results
+          python3 "$EXP" merge
+
+      - name: Reports and plots
+        run: |
+          python3 "$EXP" full_report
+          python3 "$EXP" cactus_time
+          python3 "$EXP" cactus_memory
+          python3 "$EXP" scatter_time
+          python3 "$EXP" scatter_memory
+          cat "$EVAL_DIR"/scatter_*.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload plots and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fasb-comparison
+          path: |
+            ${{ env.EVAL_DIR }}/*.png
+            ${{ env.EVAL_DIR }}/*.tex
+            ${{ env.EVAL_DIR }}/*.txt
+            ${{ env.EVAL_DIR }}/*full_report*
+            ${{ env.EVAL_DIR }}/properties
+          if-no-files-found: warn
+          retention-days: 30
