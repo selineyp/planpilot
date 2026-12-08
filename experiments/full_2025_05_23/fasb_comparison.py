@@ -10,9 +10,12 @@ they share a machine when the work is split across jobs.
 Environment variables (besides PLANPILOT_BENCHMARKS and PLANNER_IMAGES, which
 project.py reads; PLANNER_IMAGES must contain both .sif files):
 
-  PLANPILOT_FRACTIONS  comma-separated plan fractions to run in this job,
-                       e.g. "0.3" (default: all). Constraints are still drawn
-                       for all fractions, so they match experiments.py.
+  PLANPILOT_JOB        "i/n": run only the i-th of n parts (0-based) of the
+                       (plan fraction, task) pairs. The parts are balanced by
+                       the paper's run times (data/experiments-eval), so all n
+                       jobs take about as long. Default: everything.
+  PLANPILOT_FRACTIONS  comma-separated plan fractions to run, e.g. "0.3"
+                       (default: all).
   PLANPILOT_CGROUP     writable cgroup v2 directory; if set, each run gets its
                        own child cgroup with the memory limit (see
                        run_limited.py). Without it memory is only measured.
@@ -24,6 +27,7 @@ Steps: build, start, parse, fetch, merge, then the reports.
 """
 
 import glob
+import json
 import os
 import re
 import sys
@@ -46,10 +50,9 @@ TIME_LIMIT = 30 * 60  # seconds, as in the paper
 QUALITY = 1
 
 BENCHMARK_DIR = project.PLANPILOT_BENCHMARKS_DIR
-SUITE = [
-    "beluga-exp-solvable:problem_1_s43_j5_r2_oc51_f3.pddl",
-    "beluga-exp-solvable:problem_32_s75_j3_r2_oc25_f3.pddl",
-]
+# As in the paper: the whole domain. Only its 31 tasks with a known optimal
+# plan are run (see the loop below).
+SUITE = ["beluga-exp-solvable"]
 
 ALL_FRACTIONS = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
 if os.environ.get("PLANPILOT_FRACTIONS"):
@@ -69,6 +72,11 @@ FASB_VERSIONS = [
     ("orig", "planpilot_orig", "planpilot-orig.sif"),
     ("new", "planpilot_new", "planpilot-new.sif"),
 ]
+
+JOB = os.environ.get("PLANPILOT_JOB")
+PAPER_PROPERTIES = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "data", "experiments-eval", "properties"
+)
 
 CGROUP_ROOT = os.environ.get("PLANPILOT_CGROUP")
 RUN_LIMITED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_limited.py")
@@ -96,57 +104,96 @@ def cleaned(constraints):
     return text.replace(":-", "").replace('"', "").split("\n")
 
 
+def select_job(units, job):
+    """The units of part i of n ("i/n"). Units are given to the part with the
+    least expected time so far, most expensive first (expected time: the
+    paper's, with unsolved runs counting as the time limit). Every job
+    computes the same split, so the parts cover all units exactly once."""
+    index, n = (int(x) for x in job.split("/"))
+    assert 0 <= index < n, job
+    with open(PAPER_PROPERTIES) as f:
+        paper = {(p["algorithm"], p["problem"]): p for p in json.load(f).values()}
+
+    def expected_seconds(unit):
+        fraction, instance = unit[:2]
+        seconds = 0
+        for script_name, _ in SCRIPTS:
+            props = paper.get((f"planpilot-{script_name}-{fraction}", instance.problem), {})
+            seconds += min(props.get("total_time", TIME_LIMIT), TIME_LIMIT)
+        return seconds
+
+    loads = [0] * n
+    selected = []
+    for unit in sorted(units, key=lambda u: (-expected_seconds(u), u[1].problem, u[0])):
+        part = loads.index(min(loads))
+        loads[part] += expected_seconds(unit)
+        if part == index:
+            selected.append(unit)
+    hours = loads[index] * len(FASB_VERSIONS) / ENV.processes / 3600
+    print(f"Job {job}: {len(selected)} of {len(units)} (plan fraction, task) pairs, "
+          f"about {hours:.1f} h with {ENV.processes} runs in parallel (paper's times)")
+    return sorted(selected, key=lambda u: units.index(u))
+
+
+# (plan fraction, instance, bound, constraints) for every run of a configuration.
+units = []
 for instance in suites.build_suite(BENCHMARK_DIR, SUITE):
     bound = optimal_plans.get_optimal_plan_cost(instance.domain, instance.problem)
     if bound is None:
         continue
     bound = int(bound * QUALITY)
 
-    # Always draw constraints for all fractions: the generator is seeded, so
-    # this gives the same constraints as experiments.py in every job.
+    # Always draw constraints for all tasks and fractions, in this order: the
+    # generator is seeded once, so this gives the same constraints as
+    # experiments.py (and the paper) in every job.
     constraints = plan_constraints.get_occurs_constraints(
         instance.domain, instance.problem, ALL_FRACTIONS
     )
-    for fraction_id, fraction in enumerate(ALL_FRACTIONS):
-        if fraction not in FRACTIONS:
-            continue
-        for script_name, script in SCRIPTS:
-            for version, resource, _ in FASB_VERSIONS:
-                algorithm = f"planpilot-{version}-{script_name}-{fraction}"
-                options = ["--script", script, "--horizon", str(bound)]
+    for fraction, fraction_constraints in zip(ALL_FRACTIONS, constraints):
+        if fraction in FRACTIONS:
+            units.append((fraction, instance, bound, fraction_constraints))
 
-                run = exp.add_run()
-                run.add_resource("domain", instance.domain_file, symlink=True)
-                run.add_resource("problem", instance.problem_file, symlink=True)
-                run.set_property("domain", instance.domain)
-                run.set_property("problem", instance.problem)
-                run.set_property("algorithm", algorithm)
-                run.set_property("fasb_version", version)
-                run.set_property("plan_fraction", fraction)
-                run.set_property("component_options", options[:])
-                run.set_property("driver_options", [])
-                run.set_property("id", [algorithm, instance.domain, instance.problem])
-                run.set_property("bound", bound)
-                run.set_property("constraints", cleaned(constraints[fraction_id]))
+if JOB:
+    units = select_job(units, JOB)
 
-                options += ["--add-constraints", constraints[fraction_id]]
-                cmd = (
-                    project.get_bind_cmd()
-                    + [f"{{{resource}}}"]
-                    + ["--domain", "{domain}", "--instance", "{problem}"]
-                    + options
-                )
-                run.add_command("planner", limited(cmd), time_limit=TIME_LIMIT)
-                run.add_command(
-                    "cleanup",
-                    [
-                        sys.executable,
-                        "-c",
-                        "import os\n"
-                        "for f in ('output.sas', 'instance.lp'):\n"
-                        "    os.path.exists(f) and os.remove(f)",
-                    ],
-                )
+for fraction, instance, bound, fraction_constraints in units:
+    for script_name, script in SCRIPTS:
+        for version, resource, _ in FASB_VERSIONS:
+            algorithm = f"planpilot-{version}-{script_name}-{fraction}"
+            options = ["--script", script, "--horizon", str(bound)]
+
+            run = exp.add_run()
+            run.add_resource("domain", instance.domain_file, symlink=True)
+            run.add_resource("problem", instance.problem_file, symlink=True)
+            run.set_property("domain", instance.domain)
+            run.set_property("problem", instance.problem)
+            run.set_property("algorithm", algorithm)
+            run.set_property("fasb_version", version)
+            run.set_property("plan_fraction", fraction)
+            run.set_property("component_options", options[:])
+            run.set_property("driver_options", [])
+            run.set_property("id", [algorithm, instance.domain, instance.problem])
+            run.set_property("bound", bound)
+            run.set_property("constraints", cleaned(fraction_constraints))
+
+            options += ["--add-constraints", fraction_constraints]
+            cmd = (
+                project.get_bind_cmd()
+                + [f"{{{resource}}}"]
+                + ["--domain", "{domain}", "--instance", "{problem}"]
+                + options
+            )
+            run.add_command("planner", limited(cmd), time_limit=TIME_LIMIT)
+            run.add_command(
+                "cleanup",
+                [
+                    sys.executable,
+                    "-c",
+                    "import os\n"
+                    "for f in ('output.sas', 'instance.lp'):\n"
+                    "    os.path.exists(f) and os.remove(f)",
+                ],
+            )
 
 
 def merge_job_results():

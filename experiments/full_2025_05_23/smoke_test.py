@@ -40,8 +40,9 @@ SCRIPTS = {
     "list-facets": "scripts/list-facets.fasb",
     "reason-facets": "scripts/facet-reason.fasb",
 }
-# Constraints are drawn for all fractions at once from a seeded generator, so
-# draw them exactly as experiments.py does to get the same ones.
+# The constraint generator is seeded once, so a task's constraints depend on
+# the tasks drawn before it: draw them for the whole domain in suite order, as
+# experiments.py does, to get the paper's constraints for TASK.
 ALL_FRACTIONS = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
 
 
@@ -127,10 +128,16 @@ def main():
     args = ap.parse_args()
 
     images = [tuple(x.split("=", 1)) for x in args.image]
-    (instance,) = suites.build_suite(os.path.abspath(args.benchmarks), [TASK])
-    bound = optimal_plans.get_optimal_plan_cost(instance.domain, instance.problem)
-    constraints = dict(zip(ALL_FRACTIONS, plan_constraints.get_occurs_constraints(
-        instance.domain, instance.problem, ALL_FRACTIONS)))[FRACTION]
+    domain = TASK.split(":")[0]
+    for instance in suites.build_suite(os.path.abspath(args.benchmarks), [domain]):
+        bound = optimal_plans.get_optimal_plan_cost(instance.domain, instance.problem)
+        if bound is None:
+            continue
+        drawn = plan_constraints.get_occurs_constraints(
+            instance.domain, instance.problem, ALL_FRACTIONS)
+        if f"{instance.domain}:{instance.problem}" == TASK:
+            constraints = dict(zip(ALL_FRACTIONS, drawn))[FRACTION]
+            break
     print(f"Task {TASK}, horizon {bound}, plan fraction {FRACTION}")
 
     errors = []

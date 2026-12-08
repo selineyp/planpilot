@@ -50,10 +50,8 @@ BENCHMARK_DIR = project.PLANPILOT_BENCHMARKS_DIR
 #         extra_options="#SBATCH -A naiss2024-5-404",
 #     )
 
-SUITE = [
-    "beluga-exp-solvable:problem_1_s43_j5_r2_oc51_f3.pddl",
-    "beluga-exp-solvable:problem_32_s75_j3_r2_oc25_f3.pddl",
-]
+# As in the paper: the whole domain (its 31 tasks with a known optimal plan).
+SUITE = ["beluga-exp-solvable"]
 ENV = project.LocalEnvironment(processes=4)
 
 exp = project.Experiment(environment=ENV)

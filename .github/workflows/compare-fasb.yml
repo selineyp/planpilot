@@ -2,9 +2,12 @@ name: Compare original and new fasb
 
 # Runs PlanPilot with the original fasb and with the improved one
 # (selineyp/fasb at FASB_REF) on the same tasks, with the paper's limits:
-# 30 min and 3.5 GiB per run. The 10 plan fractions run as 10 parallel jobs;
-# each job runs both fasb versions, so every old/new pair shares a machine.
-# The last job merges all results and makes the plots and reports.
+# 30 min and 3.5 GiB per run, on the paper's 31 tasks and 10 plan fractions.
+# The (plan fraction, task) pairs are split over 20 parallel jobs (GitHub's
+# limit for concurrent jobs on a free account), balanced by the paper's run
+# times so each job takes about 3.5 h. Each job runs both fasb versions, so
+# every old/new pair shares a machine. The last job merges all results and
+# makes the plots and reports.
 
 on:
   workflow_dispatch:
@@ -111,13 +114,15 @@ jobs:
   run:
     needs: build-images
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    # GitHub stops any job after 6 h. Runs get at most 300 min (step 2) so
+    # that parsing and uploading still fit.
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
-        fraction: ["0.0", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9"]
+        job: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     env:
-      PLANPILOT_FRACTIONS: ${{ matrix.fraction }}
+      PLANPILOT_JOB: ${{ matrix.job }}/20
       PLANPILOT_PROCESSES: "3"
       PLANPILOT_CGROUP: /sys/fs/cgroup/planpilot
     steps:
@@ -171,23 +176,37 @@ jobs:
           echo "$out" | grep -q "Out of memory: no" || { echo "::error::20 MB under a 100 MB limit failed"; exit 1; }
 
       - name: "Experiments step 1: build"
+        id: build
         run: python3 "$EXP" build
 
       - name: "Experiments step 2: start runs"
+        timeout-minutes: 300
         run: |
           echo $$ | sudo tee "$PLANPILOT_CGROUP/main/cgroup.procs" > /dev/null
           python3 "$EXP" start
 
+      # From here on, also after step 2 failed or ran out of time: keep the
+      # runs that finished. Runs that did not finish count as unsolved.
+      - name: Stop runs that are still going
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          for cg in "$PLANPILOT_CGROUP"/main "$PLANPILOT_CGROUP"/run-*; do
+            [ -f "$cg/cgroup.kill" ] && echo 1 > "$cg/cgroup.kill" || true
+          done
+
       - name: "Experiments step 3: parse"
+        if: always() && steps.build.outcome == 'success'
         run: python3 "$EXP" parse
 
       - name: "Experiments step 4: fetch"
+        if: always() && steps.build.outcome == 'success'
         run: python3 "$EXP" fetch
 
-      - name: Upload results of this fraction
+      - name: Upload results of this job
+        if: always() && steps.build.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: results-fraction-${{ matrix.fraction }}
+          name: results-job-${{ matrix.job }}
           path: ${{ env.EVAL_DIR }}/properties
           retention-days: 7
 
@@ -195,7 +214,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: run-logs-fraction-${{ matrix.fraction }}
+          name: run-logs-job-${{ matrix.job }}
           path: |
             ${{ env.EXP_DATA }}/runs-*/*/run.log
             ${{ env.EXP_DATA }}/runs-*/*/run.err
@@ -222,10 +241,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install lab matplotlib
 
-      - name: Download results of all fractions
+      - name: Download results of all jobs
         uses: actions/download-artifact@v4
         with:
-          pattern: results-fraction-*
+          pattern: results-job-*
           path: job-results
 
       - name: Merge results
@@ -245,6 +264,14 @@ jobs:
           python3 "$EXP" scatter_time
           python3 "$EXP" scatter_memory
           cat "$EVAL_DIR"/scatter_*.txt >> "$GITHUB_STEP_SUMMARY"
+          # run_limited.py prints the peak memory when a run ends, so runs
+          # without it were stopped by the job's time limit.
+          python3 - >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, os
+          props = json.load(open(os.path.join(os.environ["EVAL_DIR"], "properties")))
+          unfinished = [p for p in props.values() if "memory" not in p]
+          print(f"\n{len(props)} runs, {len(unfinished)} unfinished (stopped by the job time limit)")
+          PY
 
       - name: Upload plots and report
         if: always()
