@@ -79,11 +79,22 @@ def add_fasb_num_facets(content, props):
         props["num_facets"] = len(props["facet_reason"])
 
 
+# Allocation failures under the virtual memory limit (RLIMIT_AS): Rust
+# (fasb), C++ (clingo, plasp) and Python (translator). PlanPilot prints
+# fasb's stderr as "Error: ..." into run.log.
+ALLOCATION_FAILED = re.compile(
+    r"memory allocation of \d+ bytes failed|std::bad_alloc|MemoryError|Cannot allocate memory"
+)
+
+
 def add_out_of_memory(content, props):
-    # Printed by run_limited.py: 1 if the run hit the memory limit.
+    # 1 if the run hit a memory limit: the cgroup limit (reported by
+    # run_limited.py as "Out of memory: yes") or the virtual memory limit
+    # (an allocation failed). Called for run.log and run.err.
     match = re.search(r"Out of memory: (yes|no)", content)
-    if match:
-        props["out_of_memory"] = int(match.group(1) == "yes")
+    hit = bool(match and match.group(1) == "yes") or bool(ALLOCATION_FAILED.search(content))
+    if match or hit:
+        props["out_of_memory"] = int(hit or props.get("out_of_memory", 0))
 
 
 class CustomParser(Parser):
@@ -99,6 +110,7 @@ def get_parser():
     # Printed by run_limited.py (fasb comparison experiment only).
     parser.add_pattern("memory", r"Peak memory: (.+) MB", type=float)
     parser.add_function(add_out_of_memory)
+    parser.add_function(add_out_of_memory, file="run.err")
     parser.add_function(add_coverage)
     parser.add_function(add_fasb_num_plans)
     parser.add_function(add_fasb_num_facets)

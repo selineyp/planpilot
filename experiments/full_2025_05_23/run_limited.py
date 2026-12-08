@@ -28,6 +28,17 @@ import sys
 import uuid
 
 
+def planpilot_command(image, args, address_space_mb):
+    """Command that runs PlanPilot from IMAGE (like `singularity run IMAGE
+    ARGS`) with every process inside the container (planpilot, the
+    translator, plasp, fasb) limited to address_space_mb of virtual memory
+    (RLIMIT_AS), as lab's memory_limit did in the paper. The limit is set
+    inside the container because Apptainer itself does not start under it.
+    /.singularity.d/runscript is the image's %runscript."""
+    script = f'ulimit -v {address_space_mb * 1024} && exec /.singularity.d/runscript "$@"'
+    return ["singularity", "exec", image, "bash", "-c", script, "planpilot"] + list(args)
+
+
 def _write(path, value):
     with open(path, "w") as f:
         f.write(value)

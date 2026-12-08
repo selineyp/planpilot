@@ -33,6 +33,7 @@ import re
 import sys
 
 import optimal_plans
+import run_limited
 import plan_constraints
 import project
 import parser
@@ -45,7 +46,12 @@ from downward import suites
 from lab.fetcher import Fetcher
 
 
-MEMORY_LIMIT = 3584  # MiB, 3.5 GiB as in the paper
+# As in the paper: lab's memory_limit capped the virtual memory (RLIMIT_AS)
+# of each process at 3.5 GiB, and Slurm the whole run at the cluster's
+# 3872 MB per core. Here RLIMIT_AS is set inside the container (see
+# run_limited.planpilot_command) and the cgroup plays Slurm's part.
+MEMORY_LIMIT = 3584  # MiB of virtual memory per process
+MEMORY_TOTAL = 3872  # MiB of memory for the whole run
 TIME_LIMIT = 30 * 60  # seconds, as in the paper
 QUALITY = 1
 
@@ -92,7 +98,7 @@ for _, resource, image in FASB_VERSIONS:
 
 
 def limited(cmd):
-    wrapper = [sys.executable, RUN_LIMITED, "--memory-mb", str(MEMORY_LIMIT)]
+    wrapper = [sys.executable, RUN_LIMITED, "--memory-mb", str(MEMORY_TOTAL)]
     if CGROUP_ROOT:
         wrapper += ["--cgroup-root", CGROUP_ROOT]
     return wrapper + ["--"] + project.get_cmd_with_timeout(cmd, f"{TIME_LIMIT}s")
@@ -177,11 +183,10 @@ for fraction, instance, bound, fraction_constraints in units:
             run.set_property("constraints", cleaned(fraction_constraints))
 
             options += ["--add-constraints", fraction_constraints]
-            cmd = (
-                project.get_bind_cmd()
-                + [f"{{{resource}}}"]
-                + ["--domain", "{domain}", "--instance", "{problem}"]
-                + options
+            cmd = run_limited.planpilot_command(
+                f"{{{resource}}}",
+                ["--domain", "{domain}", "--instance", "{problem}"] + options,
+                MEMORY_LIMIT,
             )
             run.add_command("planner", limited(cmd), time_limit=TIME_LIMIT)
             run.add_command(
@@ -268,7 +273,7 @@ exp.add_report(
 exp.add_report(
     CactusPlot(
         attributes=["coverage", "memory"],
-        max_time=MEMORY_LIMIT,
+        max_time=MEMORY_TOTAL,
         x_min=10,
         xlabel="Peak memory in MB",
         lines=FIGURE_LINES,
@@ -283,7 +288,7 @@ exp.add_report(
 )
 exp.add_report(
     ComparisonScatter(
-        "memory", MEMORY_LIMIT, "Peak memory in MB", x_min=10, filter_algorithm=ALGORITHMS
+        "memory", MEMORY_TOTAL, "Peak memory in MB", x_min=10, filter_algorithm=ALGORITHMS
     ),
     name="scatter_memory",
     outfile=os.path.join(exp.eval_dir, "scatter_memory.png"),

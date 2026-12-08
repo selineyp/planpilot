@@ -73,6 +73,23 @@ jobs:
           done
           sha256sum images/*.sif
 
+      # The experiments run the image's runscript under `ulimit -v` (the
+      # paper's 3.5 GiB virtual memory limit, see run_limited.py). Check that
+      # the limit takes effect inside the container: 4 GiB must fail, 100 MiB
+      # must work.
+      - name: Check the virtual memory limit works inside both images
+        run: |
+          for image in images/planpilot-orig.sif images/planpilot-new.sif; do
+            apptainer exec "$image" test -x /.singularity.d/runscript \
+              || { echo "::error::$image has no runscript"; exit 1; }
+            if apptainer exec "$image" bash -c 'ulimit -v 3670016 && exec python3.12 -c "bytearray(4 * 1024**3)"' 2> err.txt; then
+              echo "::error::4 GiB were allocated under a 3.5 GiB limit in $image"; exit 1
+            fi
+            grep -q MemoryError err.txt || { cat err.txt; echo "::error::unexpected failure in $image"; exit 1; }
+            apptainer exec "$image" bash -c 'ulimit -v 3670016 && exec python3.12 -c "bytearray(100 * 1024**2)"'
+            echo "$image: limit works"
+          done
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:

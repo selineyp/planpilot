@@ -21,6 +21,7 @@ import sys
 import time
 
 import optimal_plans
+import run_limited
 import plan_constraints
 import parser as planpilot_parser
 
@@ -34,6 +35,7 @@ from downward import suites
 TASK = "beluga-exp-solvable:problem_3_s45_j3_r2_oc44_f3.pddl"
 FRACTION = 0.5
 TIMEOUT = 600  # seconds per run
+MEMORY_LIMIT = 3584  # MiB of virtual memory per process, as in the experiments
 
 SCRIPTS = {
     "count": "scripts/count-sols.fasb",
@@ -49,14 +51,13 @@ ALL_FRACTIONS = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
 def run_planpilot(image, script, instance, bound, constraints, run_dir):
     """Run PlanPilot as the experiments do and return (parsed props, log text)."""
     os.makedirs(run_dir, exist_ok=True)
-    cmd = [
-        "singularity", "run", os.path.abspath(image),
+    cmd = run_limited.planpilot_command(os.path.abspath(image), [
         "--domain", instance.domain_file,
         "--instance", instance.problem_file,
         "--script", script,
         "--horizon", str(bound),
         "--add-constraints", constraints,
-    ]
+    ], MEMORY_LIMIT)
     start = time.time()
     try:
         proc = subprocess.run(cmd, cwd=run_dir, capture_output=True, text=True, timeout=TIMEOUT)
@@ -74,6 +75,8 @@ def run_planpilot(image, script, instance, bound, constraints, run_dir):
         planpilot_parser.add_coverage(stdout, props)
         planpilot_parser.add_fasb_num_plans(stdout, props)
         planpilot_parser.add_fasb_num_facets(stdout, props)
+        planpilot_parser.add_out_of_memory(stdout, props)
+        planpilot_parser.add_out_of_memory(stderr, props)
     except AssertionError:
         props["parse_error"] = True
     tails = "\n".join(stdout.splitlines()[-20:] + ["-- stderr --"] + stderr.splitlines()[-20:])
@@ -150,7 +153,9 @@ def main():
             print(f"  {label}: {status}, solved={props.get('coverage')}, "
                   f"plans={props.get('num_plans')}, facets={props.get('num_facets')}")
             if props.get("parse_error") or props.get("coverage") != 1:
-                why = "output not as the parser expects" if props.get("parse_error") else "not solved"
+                why = ("out of memory" if props.get("out_of_memory")
+                       else "output not as the parser expects" if props.get("parse_error")
+                       else "not solved")
                 errors.append(f"{label}: {why} ({status})")
                 print(f"---- {label}: last lines ----\n{tails}")
             elif script_name != "count" and not props.get("num_facets"):
